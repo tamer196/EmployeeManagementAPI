@@ -11,8 +11,8 @@ namespace EmployeeManagement.DataAccess.Data
 
         }
 
-        public DbSet<Employee> Employee { get; set; }
-        public DbSet<Project> Project { get; set; }
+        public DbSet<Employee> Employee => Set<Employee>();
+        public DbSet<Project> Project => Set<Project>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
