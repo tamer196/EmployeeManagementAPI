@@ -1,0 +1,8 @@
+{
+  "name": "employee-management-api-docs-site",
+  "private": true,
+  "description": "Self-hosted Redoc bundle for the API docs page (ADR-011). Nothing here is shipped in the API image.",
+  "dependencies": {
+    "redoc": "3.3.0"
+  }
+}

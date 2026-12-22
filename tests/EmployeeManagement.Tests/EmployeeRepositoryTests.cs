@@ -86,14 +86,38 @@ public sealed class EmployeeRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void AssignEmployeeToProjects_ignores_an_unknown_employee()
+    public void AssignEmployeeToProjects_reports_an_unknown_employee_and_links_nothing()
     {
         var uow = new UnitOfWork(_db);
-        uow.Projects.AddProject(NewProject("Atlas"));
+        var employee = NewEmployee("Linus Example");
+        var project = NewProject("Atlas");
+        uow.Employees.AddEmployee(employee);
+        uow.Projects.AddProject(project);
         uow.Save();
 
-        uow.Employees.AssignEmployeeToProjects(999, [1]);
+        var found = uow.Employees.AssignEmployeeToProjects(999, [project.Id]);
+        uow.Save();
 
-        Assert.Empty(uow.Employees.GetAllEmployees());
+        Assert.False(found);
+        Assert.Empty(uow.Employees.GetEmployeeById(employee.Id)!.Projects);
+        Assert.Single(uow.Employees.GetAllEmployees());
+    }
+
+    [Fact]
+    public void AssignEmployeeToProjects_twice_does_not_duplicate_the_link()
+    {
+        var uow = new UnitOfWork(_db);
+        var employee = NewEmployee("Linus Example");
+        var project = NewProject("Atlas");
+        uow.Employees.AddEmployee(employee);
+        uow.Projects.AddProject(project);
+        uow.Save();
+
+        Assert.True(uow.Employees.AssignEmployeeToProjects(employee.Id, [project.Id]));
+        uow.Save();
+        Assert.True(uow.Employees.AssignEmployeeToProjects(employee.Id, [project.Id, 12345]));
+        uow.Save();
+
+        Assert.Single(uow.Employees.GetEmployeeById(employee.Id)!.Projects);
     }
 }

@@ -1,4 +1,4 @@
-﻿using EmployeeManagement.DataAccess.Repository.IRepository;
+using EmployeeManagement.DataAccess.Repository.IRepository;
 using EmployeeManagement.Models;
 using EmployeeManagement.Models.DTO;
 using Microsoft.AspNetCore.Mvc;
@@ -7,96 +7,77 @@ namespace EmployeeManagementAPI.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    public class EmployeesController : ControllerBase
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")]
+    public class EmployeesController(IUnitOfWork unitOfWork) : ControllerBase
     {
-        private readonly IUnitOfWork _unitOfWork;
-
-        public EmployeesController(IUnitOfWork unitOfWork)
-        {
-            _unitOfWork = unitOfWork;
-        }
-
-        // GET: api/Employees
+        /// <summary>Lists all employees with the id and name of their projects.</summary>
         [HttpGet]
+        [ProducesResponseType<List<EmployeeDto>>(StatusCodes.Status200OK)]
         public IActionResult GetAllEmployees()
         {
-            try
-            {
-                var employees = _unitOfWork.Employees.GetAllEmployees()
-                            .Select(e => new EmployeeDto
-                            {
-                                Id = e.Id,
-                                Name = e.Name,
-                                Email = e.Email,
-                                Position = e.Position,
-                                Department = e.Department,
-                                Phone = e.Phone,
-                                Projects = e.Projects.Select(p => new ProjectDto { Id = p.Id, ProjectName = p.ProjectName }).ToList()
-                            })
-                            .ToList(); return Ok(employees);
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"Internal server error: {ex.Message}");
-            }
+            var employees = unitOfWork.Employees.GetAllEmployees().Select(ToDto).ToList();
+            return Ok(employees);
         }
 
-        // GET: api/Employees/5
-        [HttpGet("{id}")]
+        /// <summary>Gets one employee.</summary>
+        /// <param name="id">The employee id.</param>
+        [HttpGet("{id:int}")]
+        [ProducesResponseType<EmployeeDto>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
         public IActionResult GetEmployeeById(int id)
         {
-            try
-            {
-                var employee = _unitOfWork.Employees.GetEmployeeById(id);
-                if (employee == null)
-                {
-                    return NotFound();
-                }
-                return Ok(employee);
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"Internal server error: {ex.Message}");
-            }
+            var employee = unitOfWork.Employees.GetEmployeeById(id);
+            return employee == null ? NotFound() : Ok(ToDto(employee));
         }
 
-        // POST: api/Employees
+        /// <summary>Creates an employee.</summary>
         [HttpPost]
-        public IActionResult AddEmployee([FromBody] Employee employee)
+        [Consumes("application/json")]
+        [ProducesResponseType<EmployeeDto>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+        public IActionResult AddEmployee([FromBody] CreateEmployeeRequest request)
         {
-            try
+            var employee = new Employee
             {
-                if (!ModelState.IsValid)
-                {
-                    return BadRequest(ModelState);
-                }
-                if (employee == null)
-                {
-                    return BadRequest();
-                }
-                _unitOfWork.Employees.AddEmployee(employee);
-                _unitOfWork.Save();
-                return Ok(employee);
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"Internal server error: {ex.Message}");
-            }
+                Name = request.Name,
+                Email = request.Email,
+                Position = request.Position,
+                Department = request.Department,
+                Phone = request.Phone,
+            };
+            unitOfWork.Employees.AddEmployee(employee);
+            unitOfWork.Save();
+            return Ok(ToDto(employee));
         }
 
+        /// <summary>Links an employee to projects. Projects that are already linked or unknown are ignored.</summary>
+        /// <param name="employeeId">The employee id.</param>
+        /// <param name="projectIds">The ids of the projects to link.</param>
         [HttpPost("assignEmployeesOnProjects")]
+        [Consumes("application/json")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
         public IActionResult AssignEmployeeToProjects(int employeeId, [FromBody] List<int> projectIds)
         {
-            try
+            if (!unitOfWork.Employees.AssignEmployeeToProjects(employeeId, projectIds))
             {
-                _unitOfWork.Employees.AssignEmployeeToProjects(employeeId, projectIds);
-                _unitOfWork.Save();
-                return Ok();
+                return NotFound();
             }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"Internal server error: {ex.Message}");
-            }
+
+            unitOfWork.Save();
+            return Ok();
         }
+
+        private static EmployeeDto ToDto(Employee e) => new()
+        {
+            Id = e.Id,
+            Name = e.Name,
+            Email = e.Email,
+            Position = e.Position,
+            Department = e.Department,
+            Phone = e.Phone,
+            Projects = e.Projects.Select(p => new ProjectDto { Id = p.Id, ProjectName = p.ProjectName }).ToList(),
+        };
     }
 }
