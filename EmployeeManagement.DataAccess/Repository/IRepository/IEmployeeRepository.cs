@@ -7,6 +7,6 @@ namespace EmployeeManagement.DataAccess.Repository.IRepository
         IEnumerable<Employee> GetAllEmployees();
         Employee? GetEmployeeById(int id);
         void AddEmployee(Employee employee);
-        void AssignEmployeeToProjects(int employeeId, List<int> projectIds);
+        bool AssignEmployeeToProjects(int employeeId, List<int> projectIds);
     }
 }

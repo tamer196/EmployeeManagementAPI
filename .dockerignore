@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+**/bin
+**/obj
+**/TestResults
+docs-site/node_modules
+_site
+tests
+*.md
+Dockerfile
+compose*.yaml

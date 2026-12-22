@@ -1,0 +1,39 @@
+# Local development stack: SQL Server + API. `cp .env.example .env && docker compose up --build`
+name: employee-management-api
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Copy .env.example to .env first}
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+    ports:
+      - "127.0.0.1:${DB_PORT:-3032}:1433"
+    volumes:
+      - db-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 90s
+
+  api:
+    build:
+      context: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Default: Server=db,1433;Database=${MSSQL_DB:-EmployeeManagement};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True
+      Cors__AllowedOrigins: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200}
+      Database__MigrateOnStart: ${MIGRATE_ON_START:-true}
+      Seed__SampleData: ${SEED_SAMPLE_DATA:-true}
+    ports:
+      - "127.0.0.1:${API_PORT:-3031}:8080"
+    restart: unless-stopped
+
+volumes:
+  db-data:
