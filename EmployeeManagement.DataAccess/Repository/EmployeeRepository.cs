@@ -19,7 +19,7 @@ namespace EmployeeManagement.DataAccess.Repository
             return _db.Employee.Include(e => e.Projects).ToList();
         }
 
-        public Employee GetEmployeeById(int id)
+        public Employee? GetEmployeeById(int id)
         {
             return _db.Employee.Include(e => e.Projects).FirstOrDefault(e => e.Id == id);
         }

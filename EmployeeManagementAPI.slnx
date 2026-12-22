@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/EmployeeManagement.Tests/EmployeeManagement.Tests.csproj" />
+  </Folder>
+  <Project Path="EmployeeManagement.DataAccess/EmployeeManagement.DataAccess.csproj" />
+  <Project Path="EmployeeManagement.Models/EmployeeManagement.Models.csproj" />
+  <Project Path="EmployeeManagementAPI/EmployeeManagementAPI.csproj" />
+</Solution>
