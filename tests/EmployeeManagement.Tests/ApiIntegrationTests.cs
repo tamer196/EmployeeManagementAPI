@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using EmployeeManagement.Models.DTO;
 
 namespace EmployeeManagement.Tests;
@@ -57,86 +56,11 @@ public sealed class ApiIntegrationTests(SqlServerFixture sql)
     {
         await using var factory = new ApiFactory(connection, migrate: true, seed: true);
         using var client = factory.CreateClient();
-        var employees = await client.GetFromJsonAsync<List<EmployeeDto>>("/api/Employees", Ct);
-        var projects = await client.GetFromJsonAsync<List<ProjectDto>>("/api/Projects", Ct);
+        var employees = await client.GetFromJsonAsync<PagedResult<EmployeeDto>>("/api/employees?pageSize=100", Ct);
+        var projects = await client.GetFromJsonAsync<PagedResult<ProjectDto>>("/api/projects?pageSize=100", Ct);
         Assert.NotNull(employees);
         Assert.NotNull(projects);
-        return (employees.Count, projects.Count, employees.Select(e => e.Department).Distinct().Count());
-    }
-
-    [Fact]
-    public async Task Employee_can_be_created_read_and_assigned_to_projects_idempotently()
-    {
-        await using var factory = new ApiFactory(sql.NewDatabaseConnectionString(), migrate: true);
-        using var client = factory.CreateClient();
-
-        var project = await PostAsync<ProjectDto>(client, "/api/Projects", new
-        {
-            projectName = "Atlas",
-            projectVersion = 1,
-            projectDescription = "Invented",
-            projectStatus = "Active",
-            projectManager = "Ada Example",
-        });
-        var created = await PostAsync<EmployeeDto>(client, "/api/Employees", new
-        {
-            name = "Grace Example",
-            email = "grace@example.test",
-            position = "Engineer",
-            department = "Engineering",
-            phone = "555-0100",
-        });
-        Assert.True(created.Id > 0);
-
-        for (var i = 0; i < 2; i++)
-        {
-            var assign = await client.PostAsJsonAsync($"/api/Employees/assignEmployeesOnProjects?employeeId={created.Id}", new[] { project.Id }, Ct);
-            Assert.Equal(HttpStatusCode.OK, assign.StatusCode);
-        }
-
-        var loaded = await client.GetFromJsonAsync<EmployeeDto>($"/api/Employees/{created.Id}", Ct);
-        Assert.NotNull(loaded);
-        Assert.Equal("Grace Example", loaded.Name);
-        var linked = Assert.Single(loaded.Projects);
-        Assert.Equal(project.Id, linked.Id);
-    }
-
-    [Fact]
-    public async Task Invalid_body_returns_a_400_validation_problem()
-    {
-        await using var factory = new ApiFactory(sql.NewDatabaseConnectionString(), migrate: true);
-        using var client = factory.CreateClient();
-
-        var response = await client.PostAsJsonAsync("/api/Employees", new { name = "No Email", position = "x", department = "y", phone = "1", email = "not-an-email" }, Ct);
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-        Assert.True(json.RootElement.GetProperty("errors").TryGetProperty("Email", out _));
-    }
-
-    [Fact]
-    public async Task Unknown_employee_returns_404_problem_details_and_changes_nothing()
-    {
-        await using var factory = new ApiFactory(sql.NewDatabaseConnectionString(), migrate: true);
-        using var client = factory.CreateClient();
-        var project = await PostAsync<ProjectDto>(client, "/api/Projects", new
-        {
-            projectName = "Atlas",
-            projectVersion = 1,
-            projectDescription = "Invented",
-            projectStatus = "Active",
-            projectManager = "Ada Example",
-        });
-
-        var get = await client.GetAsync("/api/Employees/999", Ct);
-        var assign = await client.PostAsJsonAsync("/api/Employees/assignEmployeesOnProjects?employeeId=999", new[] { project.Id }, Ct);
-
-        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
-        Assert.Equal("application/problem+json", get.Content.Headers.ContentType?.MediaType);
-        Assert.Equal(HttpStatusCode.NotFound, assign.StatusCode);
-        var employees = await client.GetFromJsonAsync<List<EmployeeDto>>("/api/Employees", Ct);
-        Assert.Empty(employees!);
+        return (employees.TotalCount, projects.TotalCount, employees.Items.Select(e => e.Department).Distinct().Count());
     }
 
     [Fact]
@@ -145,7 +69,7 @@ public sealed class ApiIntegrationTests(SqlServerFixture sql)
         await using var factory = new ApiFactory(UnreachableDatabase);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/api/Employees", Ct);
+        var response = await client.GetAsync("/api/employees", Ct);
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);

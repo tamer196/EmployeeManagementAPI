@@ -1,3 +1,4 @@
+using EmployeeManagement.DataAccess.Repository;
 using EmployeeManagement.DataAccess.Repository.IRepository;
 using EmployeeManagement.Models;
 using EmployeeManagement.Models.DTO;
@@ -5,18 +6,36 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace EmployeeManagementAPI.Controllers
 {
-    [Route("api/[controller]")]
+    [Route("api/employees")]
     [ApiController]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError, "application/problem+json")]
     public class EmployeesController(IUnitOfWork unitOfWork) : ControllerBase
     {
-        /// <summary>Lists all employees with the id and name of their projects.</summary>
+        /// <summary>Lists employees with their projects, one page at a time.</summary>
+        /// <remarks>
+        /// <c>q</c> matches name, email and position (case-insensitive "contains"). <c>department</c> is an exact match.
+        /// <c>projectId</c> returns the members of that project. <c>sort</c> takes name, email, position or department
+        /// (default name); prefix a field with <c>-</c> for descending order.
+        /// </remarks>
         [HttpGet]
-        [ProducesResponseType<List<EmployeeDto>>(StatusCodes.Status200OK)]
-        public IActionResult GetAllEmployees()
+        [ProducesResponseType<PagedResult<EmployeeDto>>(StatusCodes.Status200OK)]
+        [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+        public IActionResult GetEmployees([FromQuery] EmployeeListQuery query)
         {
-            var employees = unitOfWork.Employees.GetAllEmployees().Select(ToDto).ToList();
-            return Ok(employees);
+            if (!SortSpec.TryParse(query.Sort, EmployeeListQuery.SortFields, "name", out var sort, out var error))
+            {
+                ModelState.AddModelError(nameof(query.Sort), error!);
+                return ValidationProblem();
+            }
+
+            var (items, total) = unitOfWork.Employees.Search(query, sort);
+            return Ok(new PagedResult<EmployeeDto>
+            {
+                Items = items.Select(EmployeeDto.From).ToList(),
+                Page = query.Page,
+                PageSize = query.PageSize,
+                TotalCount = total,
+            });
         }
 
         /// <summary>Gets one employee.</summary>
@@ -27,57 +46,101 @@ namespace EmployeeManagementAPI.Controllers
         public IActionResult GetEmployeeById(int id)
         {
             var employee = unitOfWork.Employees.GetEmployeeById(id);
-            return employee == null ? NotFound() : Ok(ToDto(employee));
+            return employee == null ? NotFound() : Ok(EmployeeDto.From(employee));
         }
 
         /// <summary>Creates an employee.</summary>
         [HttpPost]
         [Consumes("application/json")]
-        [ProducesResponseType<EmployeeDto>(StatusCodes.Status200OK)]
+        [ProducesResponseType<EmployeeDto>(StatusCodes.Status201Created)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
-        public IActionResult AddEmployee([FromBody] CreateEmployeeRequest request)
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+        public IActionResult AddEmployee([FromBody] EmployeeRequest request)
         {
-            var employee = new Employee
+            if (unitOfWork.Employees.EmailExists(request.Email))
             {
-                Name = request.Name,
-                Email = request.Email,
-                Position = request.Position,
-                Department = request.Department,
-                Phone = request.Phone,
-            };
+                return DuplicateEmail();
+            }
+
+            var employee = new Employee();
+            Apply(employee, request);
             unitOfWork.Employees.AddEmployee(employee);
-            unitOfWork.Save();
-            return Ok(ToDto(employee));
+            if (!TrySave())
+            {
+                return DuplicateEmail();
+            }
+
+            return Created(Url.Action(nameof(GetEmployeeById), new { id = employee.Id }), EmployeeDto.From(employee));
         }
 
-        /// <summary>Links an employee to projects. Projects that are already linked or unknown are ignored.</summary>
-        /// <param name="employeeId">The employee id.</param>
-        /// <param name="projectIds">The ids of the projects to link.</param>
-        [HttpPost("assignEmployeesOnProjects")]
+        /// <summary>Replaces every field of an employee. Their project assignments are not changed.</summary>
+        /// <param name="id">The employee id.</param>
+        /// <param name="request">The new values.</param>
+        [HttpPut("{id:int}")]
         [Consumes("application/json")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType<EmployeeDto>(StatusCodes.Status200OK)]
         [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
         [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
-        public IActionResult AssignEmployeeToProjects(int employeeId, [FromBody] List<int> projectIds)
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+        public IActionResult UpdateEmployee(int id, [FromBody] EmployeeRequest request)
         {
-            if (!unitOfWork.Employees.AssignEmployeeToProjects(employeeId, projectIds))
+            var employee = unitOfWork.Employees.GetEmployeeById(id);
+            if (employee == null)
             {
                 return NotFound();
             }
 
-            unitOfWork.Save();
-            return Ok();
+            if (unitOfWork.Employees.EmailExists(request.Email, id))
+            {
+                return DuplicateEmail();
+            }
+
+            Apply(employee, request);
+            return TrySave() ? Ok(EmployeeDto.From(employee)) : DuplicateEmail();
         }
 
-        private static EmployeeDto ToDto(Employee e) => new()
+        /// <summary>Deletes an employee. Their project assignments are removed with them; the projects stay.</summary>
+        /// <param name="id">The employee id.</param>
+        [HttpDelete("{id:int}")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+        public IActionResult DeleteEmployee(int id)
         {
-            Id = e.Id,
-            Name = e.Name,
-            Email = e.Email,
-            Position = e.Position,
-            Department = e.Department,
-            Phone = e.Phone,
-            Projects = e.Projects.Select(p => new ProjectDto { Id = p.Id, ProjectName = p.ProjectName }).ToList(),
-        };
+            var employee = unitOfWork.Employees.GetEmployeeById(id);
+            if (employee == null)
+            {
+                return NotFound();
+            }
+
+            unitOfWork.Employees.RemoveEmployee(employee);
+            unitOfWork.Save();
+            return NoContent();
+        }
+
+        private static void Apply(Employee employee, EmployeeRequest request)
+        {
+            employee.Name = request.Name;
+            employee.Email = request.Email;
+            employee.Position = request.Position;
+            employee.Department = request.Department;
+            employee.Phone = request.Phone;
+        }
+
+        private bool TrySave()
+        {
+            try
+            {
+                unitOfWork.Save();
+                return true;
+            }
+            catch (DuplicateEmailException)
+            {
+                // Two requests with the same email raced past the check above; the unique index decided.
+                return false;
+            }
+        }
+
+        private ObjectResult DuplicateEmail() =>
+            Problem(title: "Duplicate email", detail: "Another employee already has this email.", statusCode: StatusCodes.Status409Conflict);
     }
 }

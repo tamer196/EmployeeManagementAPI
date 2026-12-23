@@ -38,7 +38,7 @@ public sealed class OpenApiContractTests
 
         var yaml = await client.GetStringAsync("/openapi/v1.yaml", TestContext.Current.CancellationToken);
 
-        foreach (var expected in new[] { "/api/Employees", "/api/Employees/{id}", "/api/Employees/assignEmployeesOnProjects", "/api/Projects", "ProblemDetails", "ValidationProblemDetails", "'404':", "'400':" })
+        foreach (var expected in new[] { "/api/employees:", "/api/employees/{id}':", "/api/projects:", "/api/projects/{id}':", "/api/projects/{id}/assignments':", "/api/projects/{id}/assignments/{employeeId}':", "name: pageSize", "name: projectId", "ProblemDetails", "ValidationProblemDetails", "'404':", "'400':", "'409':", "'201':", "'204':", "version: 2.0.0" })
         {
             Assert.Contains(expected, yaml, StringComparison.Ordinal);
         }

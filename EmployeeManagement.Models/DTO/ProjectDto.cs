@@ -1,13 +1,22 @@
-﻿namespace EmployeeManagement.Models.DTO
+namespace EmployeeManagement.Models.DTO
 {
     public class ProjectDto
     {
-        public int Id { get; set; }
-        public string ProjectName { get; set; } = string.Empty;
-        public int ProjectVersion { get; set; }
-        public string ProjectDescription { get; set; } = string.Empty;
-        public string ProjectStatus { get; set; } = string.Empty;
-        public string ProjectManager { get; set; } = string.Empty;
-    }
+        public required int Id { get; set; }
+        public required string ProjectName { get; set; }
+        public required int ProjectVersion { get; set; }
+        public required string ProjectDescription { get; set; }
+        public required string ProjectStatus { get; set; }
+        public required string ProjectManager { get; set; }
 
+        public static ProjectDto From(Project p) => new()
+        {
+            Id = p.Id,
+            ProjectName = p.ProjectName,
+            ProjectVersion = p.ProjectVersion,
+            ProjectDescription = p.ProjectDescription,
+            ProjectStatus = p.ProjectStatus,
+            ProjectManager = p.ProjectManager,
+        };
+    }
 }

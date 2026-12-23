@@ -11,7 +11,7 @@ internal sealed class ApiInfoTransformer : IOpenApiDocumentTransformer
         document.Info = new OpenApiInfo
         {
             Title = "Employee Management API",
-            Version = "1.0.0",
+            Version = "2.0.0",
             Description = "Employees and projects of the Employee Management demo. All data is invented.",
         };
         document.Servers = [];
