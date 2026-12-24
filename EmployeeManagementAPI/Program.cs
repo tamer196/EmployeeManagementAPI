@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using EmployeeManagement.DataAccess.Data;
 using EmployeeManagement.DataAccess.Repository;
 using EmployeeManagement.DataAccess.Repository.IRepository;
@@ -36,7 +37,11 @@ builder.Services.AddControllers(options =>
     {
         formatter.SupportedMediaTypes.Remove("text/json");
     }
-});
+}).AddJsonOptions(options => options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+
+// Strict numbers on both serializers (MVC and the OpenAPI generator): ids and ints are integers, never strings.
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
+builder.Services.Configure<RouteOptions>(options => options.LowercaseUrls = true);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi(options => options.AddDocumentTransformer<ApiInfoTransformer>());
 

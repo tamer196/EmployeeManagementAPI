@@ -19,7 +19,7 @@ SQL Server starts first; the API waits until it is healthy, applies the EF Core 
 
 | What | URL (default ports) |
 |---|---|
-| API | <http://localhost:3031/api/Employees> |
+| API | <http://localhost:3031/api/employees> |
 | OpenAPI document | <http://localhost:3031/openapi/v1.yaml> (or `.json`) |
 | Liveness | <http://localhost:3031/health/live> |
 | Readiness (database) | <http://localhost:3031/health> (alias `/health/ready`) |
@@ -43,18 +43,38 @@ Nothing is configured in files that ship with the image. The API refuses to star
 
 The compose files read these from `.env` (see [`.env.example`](.env.example)): `MSSQL_SA_PASSWORD`, `MSSQL_DB`, `API_PORT` (3031), `DB_PORT` (3032), `CORS_ALLOWED_ORIGINS`, `MIGRATE_ON_START`, `SEED_SAMPLE_DATA`. Host ports are parameters, so several copies can run side by side.
 
-## Endpoints
+## Endpoints (contract v2)
 
-| Method and path | Description |
-|---|---|
-| `GET /api/Employees` | List employees with their projects (id and name) |
-| `GET /api/Employees/{id}` | One employee, `404` if unknown |
-| `POST /api/Employees` | Create an employee |
-| `POST /api/Employees/assignEmployeesOnProjects?employeeId=` | Link an employee to project ids (body: `[1, 2]`); already linked or unknown projects are ignored, `404` for an unknown employee |
-| `GET /api/Projects`, `POST /api/Projects` | List / create projects |
-| `GET /health/live`, `/health/ready`, `/health` | Health (see above); `/health` and `/health/ready` return `503` when the database is down |
+Routes are lower-case. The contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml) (`info.version` 2.0.0, ids are integers).
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` (`400` validation with an `errors` map, `404`, `500` without internals). The contract is [`docs/api/openapi.yaml`](docs/api/openapi.yaml); a test fails when it differs from what the app serves. To update it after an intentional change: `UPDATE_CONTRACT=1 dotnet test --solution EmployeeManagementAPI.slnx`.
+| Method and path | Success | Errors |
+|---|---|---|
+| `GET /api/employees` | 200 `{ items, page, pageSize, totalCount }` | 400 bad paging or sort field |
+| `GET /api/employees/{id}` | 200 employee with their projects | 404 |
+| `POST /api/employees` | **201** + `Location`, the employee | 400 · 409 duplicate email |
+| `PUT /api/employees/{id}` | 200 (replaces every field; assignments are kept) | 400 · 404 · 409 |
+| `DELETE /api/employees/{id}` | 204; **the employee's assignments are deleted with them** (the projects stay) | 404 |
+| `GET /api/projects` | 200 `{ items, page, pageSize, totalCount }` | 400 |
+| `GET /api/projects/{id}` | 200 | 404 |
+| `POST /api/projects` | **201** + `Location`, the project | 400 |
+| `PUT /api/projects/{id}` | 200 (members are kept) | 400 · 404 |
+| `DELETE /api/projects/{id}` | 204; **the project's assignments are deleted with it** (the employees stay) | 404 |
+| `POST /api/projects/{id}/assignments` body `{ "employeeIds": [1, 2] }` | 204, idempotent; 1 to 100 ids, duplicates ignored | 400 · 404 unknown project or any unknown employee (the message lists the ids; **nothing is changed**) |
+| `DELETE /api/projects/{id}/assignments/{employeeId}` | 204, idempotent | 404 unknown project or employee |
+| `GET /health/live`, `/health/ready`, `/health` | Operational endpoints for Docker, **not part of the API contract**; `/health` and `/health/ready` return `503` when the database is down | |
+
+**Lists** take `page` (1-based, default 1), `pageSize` (default 20, 1 to 100), `sort` and `q`:
+
+* `q` is a case-insensitive "contains" search on employee `name`, `email` and `position`, and on project `projectName`, `projectDescription` and `projectManager`.
+* `sort` is a comma-separated list of fields, `-` for descending (`sort=department,-name`). Employees: `name` (default), `email`, `position`, `department`. Projects: `projectName` (default), `projectStatus`, `projectManager`. The id is always the last tie-breaker, so pages are stable.
+* Employees also take `department` (exact) and `projectId` (the members of that project); projects take `status` (exact).
+* Example: `GET /api/employees?q=ann&department=Engineering&sort=name&page=2&pageSize=20`.
+
+Emails are unique (compared ignoring case); a duplicate on create or update returns **409**. A project's members are `GET /api/employees?projectId={id}`; an employee's projects are in `projects` of the employee.
+
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` (`400` validation with an `errors` map per field, `404`, `409`, `500` without internals). The contract test fails when the file differs from what the app serves. To update it after an intentional change: `UPDATE_CONTRACT=1 dotnet test --solution EmployeeManagementAPI.slnx`.
+
+> **Upgrading from v1:** the legacy routes (`/api/Employees`, `POST /api/Employees/assignEmployeesOnProjects`) and bare-array lists are gone; migration `UniqueEmployeeEmail` adds the unique index on `Employee.Email` and fails if existing rows contain duplicate emails.
 
 ## Tests, lint and CI
 

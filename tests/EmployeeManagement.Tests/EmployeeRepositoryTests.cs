@@ -1,6 +1,7 @@
 using EmployeeManagement.DataAccess.Data;
 using EmployeeManagement.DataAccess.Repository;
 using EmployeeManagement.Models;
+using EmployeeManagement.Models.DTO;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -43,6 +44,8 @@ public sealed class EmployeeRepositoryTests : IDisposable
         ProjectManager = "Ada Example",
     };
 
+    private static readonly (string Field, bool Descending)[] ByName = [("name", false)];
+
     [Fact]
     public void AddEmployee_then_Save_persists_the_employee()
     {
@@ -51,9 +54,9 @@ public sealed class EmployeeRepositoryTests : IDisposable
         uow.Employees.AddEmployee(NewEmployee("Grace Hopper"));
         uow.Save();
 
-        var all = uow.Employees.GetAllEmployees().ToList();
-        var employee = Assert.Single(all);
-        Assert.Equal("Grace Hopper", employee.Name);
+        var (items, total) = uow.Employees.Search(new EmployeeListQuery(), ByName);
+        Assert.Equal(1, total);
+        Assert.Equal("Grace Hopper", Assert.Single(items).Name);
     }
 
     [Fact]
@@ -65,59 +68,86 @@ public sealed class EmployeeRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void AssignEmployeeToProjects_links_only_the_requested_projects()
+    public void Search_pages_after_sorting_and_reports_the_total()
     {
         var uow = new UnitOfWork(_db);
-        var employee = NewEmployee("Linus Example");
-        var wanted = NewProject("Atlas");
-        var other = NewProject("Borealis");
-        uow.Employees.AddEmployee(employee);
-        uow.Projects.AddProject(wanted);
-        uow.Projects.AddProject(other);
+        foreach (var name in new[] { "Cy", "Ann", "Bo", "Di" })
+        {
+            uow.Employees.AddEmployee(NewEmployee(name));
+        }
+
         uow.Save();
 
-        uow.Employees.AssignEmployeeToProjects(employee.Id, [wanted.Id]);
+        var (items, total) = uow.Employees.Search(new EmployeeListQuery { Page = 2, PageSize = 3 }, [("name", true)]);
+
+        Assert.Equal(4, total);
+        Assert.Equal(["Ann"], items.Select(e => e.Name));
+    }
+
+    // SQLite compares text case-sensitively; the case-insensitive search is covered against SQL Server in EmployeesApiTests.
+    [Fact]
+    public void Search_filters_by_text_department_and_project()
+    {
+        var uow = new UnitOfWork(_db);
+        var atlas = NewProject("Atlas");
+        var ann = NewEmployee("Ann");
+        var annie = NewEmployee("Annie");
+        annie.Department = "Sales";
+        ann.Projects.Add(atlas);
+        uow.Employees.AddEmployee(ann);
+        uow.Employees.AddEmployee(annie);
+        uow.Employees.AddEmployee(NewEmployee("Bo"));
         uow.Save();
 
-        var loaded = uow.Employees.GetEmployeeById(employee.Id);
-        Assert.NotNull(loaded);
-        var project = Assert.Single(loaded.Projects);
-        Assert.Equal("Atlas", project.ProjectName);
+        Assert.Equal(2, uow.Employees.Search(new EmployeeListQuery { Q = "Ann" }, ByName).TotalCount);
+        Assert.Equal("Annie", Assert.Single(uow.Employees.Search(new EmployeeListQuery { Q = "Ann", Department = "Sales" }, ByName).Items).Name);
+        Assert.Equal("Ann", Assert.Single(uow.Employees.Search(new EmployeeListQuery { ProjectId = atlas.Id }, ByName).Items).Name);
     }
 
     [Fact]
-    public void AssignEmployeeToProjects_reports_an_unknown_employee_and_links_nothing()
+    public void EmailExists_ignores_the_excluded_employee()
+    {
+        var uow = new UnitOfWork(_db);
+        var employee = NewEmployee("Grace Hopper");
+        uow.Employees.AddEmployee(employee);
+        uow.Save();
+
+        Assert.True(uow.Employees.EmailExists(employee.Email));
+        Assert.False(uow.Employees.EmailExists(employee.Email, employee.Id));
+        Assert.False(uow.Employees.EmailExists("nobody@example.test"));
+    }
+
+    [Fact]
+    public void RemoveEmployee_deletes_the_assignments_but_not_the_projects()
     {
         var uow = new UnitOfWork(_db);
         var employee = NewEmployee("Linus Example");
         var project = NewProject("Atlas");
+        employee.Projects.Add(project);
         uow.Employees.AddEmployee(employee);
-        uow.Projects.AddProject(project);
         uow.Save();
 
-        var found = uow.Employees.AssignEmployeeToProjects(999, [project.Id]);
+        uow.Employees.RemoveEmployee(uow.Employees.GetEmployeeById(employee.Id)!);
         uow.Save();
 
-        Assert.False(found);
+        Assert.Null(uow.Employees.GetEmployeeById(employee.Id));
+        Assert.Empty(uow.Projects.GetProjectById(project.Id)!.Employees);
+    }
+
+    [Fact]
+    public void RemoveProject_deletes_the_assignments_but_not_the_employees()
+    {
+        var uow = new UnitOfWork(_db);
+        var employee = NewEmployee("Linus Example");
+        var project = NewProject("Atlas");
+        employee.Projects.Add(project);
+        uow.Employees.AddEmployee(employee);
+        uow.Save();
+
+        uow.Projects.RemoveProject(uow.Projects.GetProjectById(project.Id)!);
+        uow.Save();
+
+        Assert.Null(uow.Projects.GetProjectById(project.Id));
         Assert.Empty(uow.Employees.GetEmployeeById(employee.Id)!.Projects);
-        Assert.Single(uow.Employees.GetAllEmployees());
-    }
-
-    [Fact]
-    public void AssignEmployeeToProjects_twice_does_not_duplicate_the_link()
-    {
-        var uow = new UnitOfWork(_db);
-        var employee = NewEmployee("Linus Example");
-        var project = NewProject("Atlas");
-        uow.Employees.AddEmployee(employee);
-        uow.Projects.AddProject(project);
-        uow.Save();
-
-        Assert.True(uow.Employees.AssignEmployeeToProjects(employee.Id, [project.Id]));
-        uow.Save();
-        Assert.True(uow.Employees.AssignEmployeeToProjects(employee.Id, [project.Id, 12345]));
-        uow.Save();
-
-        Assert.Single(uow.Employees.GetEmployeeById(employee.Id)!.Projects);
     }
 }

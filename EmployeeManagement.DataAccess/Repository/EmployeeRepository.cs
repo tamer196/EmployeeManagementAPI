@@ -1,12 +1,22 @@
-﻿using EmployeeManagement.DataAccess.Data;
+using System.Linq.Expressions;
+using EmployeeManagement.DataAccess.Data;
 using EmployeeManagement.DataAccess.Repository.IRepository;
 using EmployeeManagement.Models;
+using EmployeeManagement.Models.DTO;
 using Microsoft.EntityFrameworkCore;
 
 namespace EmployeeManagement.DataAccess.Repository
 {
     public class EmployeeRepository : IEmployeeRepository
     {
+        private static readonly Dictionary<string, Expression<Func<Employee, string>>> SortKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["name"] = e => e.Name,
+            ["email"] = e => e.Email,
+            ["position"] = e => e.Position,
+            ["department"] = e => e.Department,
+        };
+
         private readonly ApplicationDbContext _db;
 
         public EmployeeRepository(ApplicationDbContext db)
@@ -14,9 +24,32 @@ namespace EmployeeManagement.DataAccess.Repository
             _db = db;
         }
 
-        public IEnumerable<Employee> GetAllEmployees()
+        public (List<Employee> Items, int TotalCount) Search(EmployeeListQuery query, IReadOnlyList<(string Field, bool Descending)> sort)
         {
-            return _db.Employee.Include(e => e.Projects).ToList();
+            var employees = _db.Employee.AsNoTracking();
+
+            if (!string.IsNullOrWhiteSpace(query.Q))
+            {
+                var q = query.Q.Trim();
+                employees = employees.Where(e => e.Name.Contains(q) || e.Email.Contains(q) || e.Position.Contains(q));
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.Department))
+            {
+                var department = query.Department;
+                employees = employees.Where(e => e.Department == department);
+            }
+
+            if (query.ProjectId is { } projectId)
+            {
+                employees = employees.Where(e => e.Projects.Any(p => p.Id == projectId));
+            }
+
+            var total = employees.Count();
+            var items = Paging.Apply(employees, sort, SortKeys, e => e.Id, query.Page, query.PageSize)
+                .Include(e => e.Projects)
+                .ToList();
+            return (items, total);
         }
 
         public Employee? GetEmployeeById(int id)
@@ -24,29 +57,26 @@ namespace EmployeeManagement.DataAccess.Repository
             return _db.Employee.Include(e => e.Projects).FirstOrDefault(e => e.Id == id);
         }
 
+        public List<Employee> GetEmployeesByIds(IEnumerable<int> ids)
+        {
+            var wanted = ids.Distinct().ToList();
+            return _db.Employee.Where(e => wanted.Contains(e.Id)).ToList();
+        }
+
+        public bool EmailExists(string email, int? exceptId = null)
+        {
+            // The column collation (case-insensitive by default) decides how emails compare, the same as the unique index.
+            return _db.Employee.Any(e => e.Email == email && e.Id != exceptId);
+        }
+
         public void AddEmployee(Employee employee)
         {
             _db.Employee.Add(employee);
         }
 
-        /// <summary>Links the employee to the given projects, ignoring projects that are already linked or unknown. Returns false when the employee does not exist.</summary>
-        public bool AssignEmployeeToProjects(int employeeId, List<int> projectIds)
+        public void RemoveEmployee(Employee employee)
         {
-            var employee = _db.Employee.Include(e => e.Projects).FirstOrDefault(e => e.Id == employeeId);
-            if (employee == null)
-            {
-                return false;
-            }
-
-            var alreadyLinked = employee.Projects.Select(p => p.Id).ToHashSet();
-            var toLink = _db.Project.Where(p => projectIds.Contains(p.Id)).ToList()
-                .Where(p => !alreadyLinked.Contains(p.Id));
-            foreach (var project in toLink)
-            {
-                employee.Projects.Add(project);
-            }
-
-            return true;
+            _db.Employee.Remove(employee);
         }
     }
 }

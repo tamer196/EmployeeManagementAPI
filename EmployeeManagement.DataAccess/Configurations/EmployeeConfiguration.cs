@@ -18,7 +18,12 @@ namespace EmployeeManagement.DataAccess.Configurations
                 .IsRequired();
 
             builder.Property(e => e.Email)
-                .IsRequired();
+                .IsRequired()
+                .HasMaxLength(320);
+
+            // One employee per email (case-insensitive under the default collation); a duplicate maps to 409.
+            builder.HasIndex(e => e.Email)
+                .IsUnique();
 
             // Many-to-Many relationship with Project
             builder.HasMany(e => e.Projects)
